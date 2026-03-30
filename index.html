@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SEN 配對遊戲</title>
+    <style>
+        :root {
+            --bg-color: #000000;
+            --highlight-color: #ffff00;
+            --text-color: #ffffff;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        /* 介面佈局 */
+        .container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        /* 上方目標區 */
+        #target-area {
+            flex: 0 0 40%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-bottom: 2px dashed #444;
+            position: relative;
+        }
+
+        /* 下方選項區 */
+        #options-area {
+            flex: 0 0 60%;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            padding: 20px;
+        }
+
+        /* 圖形樣式 */
+        .shape {
+            width: 150px;
+            height: 150px;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            transition: transform 0.2s;
+            position: relative;
+            z-index: 10;
+        }
+
+        .shape svg {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* 高亮效果 (拍制模式) */
+        .highlight {
+            outline: 8px solid var(--highlight-color);
+            border-radius: 15px;
+            transform: scale(1.1);
+        }
+
+        /* 控制按鈕 */
+        .controls {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 100;
+            display: flex;
+            gap: 10px;
+        }
+
+        button, select {
+            padding: 10px 15px;
+            font-size: 16px;
+            background: #333;
+            color: white;
+            border: 1px solid #666;
+            border-radius: 5px;
+        }
+
+        .target-slot {
+            width: 180px;
+            height: 180px;
+            border: 4px solid #333;
+            border-radius: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* 拖拽中的樣式 */
+        .dragging {
+            opacity: 0.5;
+        }
+    </style>
+</head>
+<body>
+
+<div class="controls">
+    <select id="mode-select" onchange="changeMode()">
+        <option value="drag">模式：拖拉 (手動/眼動)</option>
+        <option value="switch">模式：拍制 (自動掃描)</option>
+    </select>
+    <div id="speed-control" style="display:none;">
+        秒數: <input type="range" id="scan-speed" min="1" max="10" value="5" onchange="updateSpeedText()">
+        <span id="speed-val">5</span>s
+    </div>
+    <button onclick="nextRound()">換一題</button>
+</div>
+
+<div class="container" id="game-board">
+    <div id="target-area">
+        <div class="target-slot" id="drop-target">
+            </div>
+    </div>
+    <div id="options-area">
+        </div>
+</div>
+
+<script>
+    const items = [
+        { id: 'toothbrush', name: '牙刷', color: '#FFFF00', svg: '<path d="M40,160 L60,160 L60,60 Q60,40 80,40 L120,40" stroke="yellow" stroke-width="12" fill="none"/><rect x="70" y="20" width="60" height="25" fill="white"/>' },
+        { id: 'cup', name: '漱口杯', color: '#ADD8E6', svg: '<path d="M40,40 L140,40 L130,160 Q130,170 120,170 L60,170 Q50,170 50,160 Z" fill="#ADD8E6"/><path d="M140,70 Q165,70 165,100 Q165,130 140,130" stroke="#ADD8E6" stroke-width="8" fill="none"/>' },
+        { id: 'towel', name: '毛巾', color: '#FF0000', svg: '<rect x="40" y="40" width="100" height="130" fill="red" rx="5"/><path d="M40,70 L140,70 M40,100 L140,100 M40,130 L140,130" stroke="#b00" stroke-width="2"/>' },
+        { id: 'comb', name: '梳子', color: '#008000', svg: '<rect x="30" y="60" width="140" height="30" fill="green" rx="5"/><path d="M40,90 V140 M60,90 V140 M80,90 V140 M100,90 V140 M120,90 V140 M140,90 V140 M160,90 V140" stroke="green" stroke-width="6"/>' }
+    ];
+
+    let currentTarget = null;
+    let scanIndex = 0;
+    let scanInterval = null;
+    let isDragging = false;
+
+    // 初始化遊戲
+    function init() {
+        renderOptions();
+        nextRound();
+        
+        // 點擊背景可作為拍制輸入
+        document.body.addEventListener('mousedown', handleInput);
+        document.body.addEventListener('touchstart', handleInput);
+    }
+
+    function renderOptions() {
+        const area = document.getElementById('options-area');
+        area.innerHTML = '';
+        items.forEach(item => {
+            const div = document.createElement('div');
+            div.className = 'shape';
+            div.id = `option-${item.id}`;
+            div.draggable = true;
+            div.innerHTML = `<svg viewBox="0 0 200 200">${item.svg}</svg>`;
+            
+            // 語音與拖曳事件
+            div.onclick = () => { if(getMode() === 'drag') speak(item.name); };
+            div.ondragstart = (e) => {
+                isDragging = true;
+                e.dataTransfer.setData('text', item.id);
+                speak(item.name);
+            };
+            area.appendChild(div);
+        });
+
+        // 目標放置區事件
+        const dropTarget = document.getElementById('drop-target');
+        dropTarget.ondragover = (e) => e.preventDefault();
+        dropTarget.ondrop = (e) => {
+            const id = e.dataTransfer.getData('text');
+            checkResult(id);
+        };
+    }
+
+    function nextRound() {
+        currentTarget = items[Math.floor(Math.random() * items.length)];
+        const targetSlot = document.getElementById('drop-target');
+        targetSlot.innerHTML = `<svg viewBox="0 0 200 200" style="opacity:0.8">${currentTarget.svg}</svg>`;
+        stopScan();
+        if (getMode() === 'switch') startScan();
+    }
+
+    // 語音與音效
+    function speak(text) {
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.lang = 'zh-HK';
+        window.speechSynthesis.speak(msg);
+    }
+
+    function playSound(type) {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (type === 'correct') {
+            // 簡易拍手/成功音 (高頻上升)
+            osc.frequency.setValueAtTime(440, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.2);
+            speak("答啱咗！好叻呀");
+        } else {
+            // 錯誤音 (低頻下降)
+            osc.frequency.setValueAtTime(200, ctx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
+            speak("唔係喎，再試下");
+        }
+        osc.start();
+        osc.stop(ctx.currentTime + 0.3);
+    }
+
+    function checkResult(selectedId) {
+        if (selectedId === currentTarget.id) {
+            playSound('correct');
+            setTimeout(nextRound, 2000);
+        } else {
+            playSound('error');
+        }
+    }
+
+    // 模式切換邏輯
+    function getMode() { return document.getElementById('mode-select').value; }
+
+    function changeMode() {
+        const mode = getMode();
+        document.getElementById('speed-control').style.display = (mode === 'switch') ? 'inline-block' : 'none';
+        stopScan();
+        if (mode === 'switch') startScan();
+    }
+
+    function updateSpeedText() {
+        document.getElementById('speed-val').innerText = document.getElementById('scan-speed').value;
+        if(getMode() === 'switch') { stopScan(); startScan(); }
+    }
+
+    // 拍制掃描邏輯
+    function startScan() {
+        const shapes = document.querySelectorAll('.shape');
+        const speed = document.getElementById('scan-speed').value * 1000;
+        
+        scanIndex = 0;
+        shapes.forEach(s => s.classList.remove('highlight'));
+        shapes[scanIndex].classList.add('highlight');
+        speak(items[scanIndex].name);
+
+        scanInterval = setInterval(() => {
+            shapes[scanIndex].classList.remove('highlight');
+            scanIndex = (scanIndex + 1) % shapes.length;
+            shapes[scanIndex].classList.add('highlight');
+            speak(items[scanIndex].name);
+        }, speed);
+    }
+
+    function stopScan() {
+        clearInterval(scanInterval);
+        document.querySelectorAll('.shape').forEach(s => s.classList.remove('highlight'));
+    }
+
+    function handleInput(e) {
+        if (getMode() === 'switch') {
+            e.preventDefault();
+            const selectedItem = items[scanIndex];
+            checkResult(selectedItem.id);
+        }
+    }
+
+    window.onload = init;
+</script>
+
+</body>
+</html>
